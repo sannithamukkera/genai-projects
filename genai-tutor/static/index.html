@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GenAI Tutor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#101219; --panel:#171a23; --line:#272c38; --raise:#1e222c;
+  --text:#dfe3ec; --muted:#79839a; --accent:#ffb02e; --bad:#ff6b5e; --ok:#4ade80;
+  --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  --body:'Inter',system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--text);font-family:var(--body);
+  min-height:100vh;display:flex;justify-content:center;padding:32px 20px 80px}
+.wrap{width:100%;max-width:940px}
+header{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);
+  padding-bottom:18px;margin-bottom:28px;flex-wrap:wrap}
+.idx{font-family:var(--mono);font-size:12px;letter-spacing:.14em;color:var(--accent);
+  border:1px solid var(--accent);border-radius:3px;padding:3px 7px}
+h1{font-family:var(--mono);font-size:20px;font-weight:600;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px;margin-left:auto}
+.led{width:7px;height:7px;border-radius:50%;background:var(--line);display:inline-block;
+  margin-right:7px;vertical-align:middle;transition:background .2s}
+.led.on{background:var(--accent);animation:pulse 1s infinite}
+.led.done{background:var(--ok)} .led.err{background:var(--bad)}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.led.on{animation:none}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:18px}
+label{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+input,textarea,select{width:100%;background:var(--raise);border:1px solid var(--line);
+  color:var(--text);border-radius:5px;padding:11px 13px;font-family:var(--body);font-size:14px;outline:none}
+textarea{font-family:var(--mono);font-size:13px;line-height:1.6;resize:vertical}
+input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin-top:14px;align-items:center}
+button{background:var(--accent);color:#101219;border:0;border-radius:5px;padding:11px 20px;
+  font-family:var(--mono);font-size:13px;font-weight:600;cursor:pointer}
+button:hover{filter:brightness(1.1)} button:disabled{opacity:.4;cursor:not-allowed}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.out{white-space:pre-wrap;font-family:var(--mono);font-size:13px;line-height:1.75;min-height:60px}
+.out:empty::before{content:'Output appears here.';color:var(--muted)}
+.meta{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:14px;
+  padding-top:14px;border-top:1px solid var(--line)}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;background:var(--raise);
+  border:1px solid var(--line);border-radius:3px;padding:2px 7px;margin:0 6px 6px 0;color:var(--muted)}
+.tag.hi{color:var(--accent);border-color:var(--accent)}
+.tag.bad{color:var(--bad);border-color:var(--bad)}
+.file{border:1px dashed var(--line);border-radius:6px;padding:22px;text-align:center;color:var(--muted);
+  font-family:var(--mono);font-size:13px;cursor:pointer}
+.file:hover{border-color:var(--accent);color:var(--text)}
+</style>
+</head><body><div class="wrap">
+<header>
+  <span class="idx">10 / 10</span>
+  <h1>GenAI Tutor</h1>
+  <span class="sub"><span class="led" id="led"></span><span id="status">idle</span></span>
+</header>
+<div class="panel" id="setup">
+  <label for="topic">What do you want to learn?</label>
+  <input id="topic" value="How HTTPS actually works">
+  <div class="row"><button id="begin">Start session</button></div>
+</div>
+<div class="panel" id="board" hidden>
+  <label>Skill model — updated by code, not by the model's memory</label>
+  <div id="bars"></div>
+</div>
+<div class="panel" id="qa" hidden>
+  <label id="qlabel">Question</label>
+  <div class="out" id="q"></div>
+  <div class="row"><input id="a" placeholder="Your answer — reason it out" style="flex:1">
+    <button id="send">Answer</button></div>
+  <div class="out" id="fb" style="margin-top:16px"></div>
+</div>
+</div>
+<script>
+const led=document.getElementById('led'), status=document.getElementById('status');
+function setState(s,msg){led.className='led'+(s?' '+s:'');status.textContent=msg;}
+const $=id=>document.getElementById(id);
+let session='';
+
+function bars(s){
+  $('board').hidden=false;
+  $('bars').innerHTML=s.concepts.map(c=>{
+    const n=s.mastery[c], pct=Math.min(n/s.target*100,100), on=c===s.current;
+    const col = n>=s.target?'var(--ok)':(on?'var(--accent)':'var(--line)');
+    return `<div style="margin-bottom:10px">
+      <div style="font-family:var(--mono);font-size:12px;display:flex;justify-content:space-between">
+        <span style="color:${on?'var(--accent)':'var(--text)'}">${on?'▸ ':'  '}${c}</span>
+        <span style="color:var(--muted)">${n}/${s.target}</span></div>
+      <div style="height:3px;background:var(--raise);border-radius:2px;margin-top:4px">
+        <div style="height:100%;width:${pct}%;background:${col};border-radius:2px;transition:width .3s"></div></div>
+    </div>`;
+  }).join('');
+}
+
+$('begin').onclick=async()=>{
+  setState('on','planning the curriculum…'); $('begin').disabled=true;
+  try{
+    const r=await fetch('/api/start',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({topic:$('topic').value})});
+    if(!r.ok) throw new Error((await r.json()).detail||'failed');
+    const d=await r.json(); session=d.session;
+    bars(d.state); $('qa').hidden=false; $('q').textContent=d.question;
+    $('a').focus(); setState('done',d.state.concepts.length+' concepts to master');
+  }catch(e){ setState('err',String(e.message||e)); }
+  $('begin').disabled=false;
+};
+
+$('send').onclick=send; $('a').onkeydown=e=>{if(e.key==='Enter')send()};
+
+async function send(){
+  const text=$('a').value.trim(); if(!text) return;
+  setState('on','assessing…'); $('a').value='';
+  try{
+    const r=await fetch('/api/answer',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({session,answer:text})});
+    if(!r.ok) throw new Error((await r.json()).detail||'failed');
+    const d=await r.json(); bars(d.state);
+    let html=`<div style="color:${d.correct?'var(--ok)':'var(--accent)'}">${d.correct?'Correct':'Not quite'}</div>`+
+      `<div style="margin-top:6px">${d.feedback}</div>`;
+    if(d.misconception) html+=`<div style="color:var(--muted);margin-top:6px">gap: ${d.misconception}</div>`;
+    if(d.explanation) html+=`<div style="border-left:2px solid var(--muted);padding-left:12px;margin-top:14px">${d.explanation}</div>`;
+    $('fb').innerHTML=html;
+    if(d.done){ $('q').textContent='All concepts mastered. Session complete.';
+      $('a').disabled=true; $('send').disabled=true; setState('done','complete'); return; }
+    if(d.question){ $('q').textContent=d.question; $('qlabel').textContent='Question · '+d.state.current; }
+    else { $('qlabel').textContent=`Question · hint ${d.state.hints_given} of 2 — try again`; }
+    $('a').focus();
+    setState(d.correct?'done':'', Math.round(d.state.progress*100)+'% mastered');
+  }catch(e){ $('fb').textContent=String(e.message||e); setState('err','failed'); }
+}
+</script></body></html>

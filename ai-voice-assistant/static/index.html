@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Voice Assistant</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#101219; --panel:#171a23; --line:#272c38; --raise:#1e222c;
+  --text:#dfe3ec; --muted:#79839a; --accent:#ffb02e; --bad:#ff6b5e; --ok:#4ade80;
+  --mono:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+  --body:'Inter',system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--text);font-family:var(--body);
+  min-height:100vh;display:flex;justify-content:center;padding:32px 20px 80px}
+.wrap{width:100%;max-width:940px}
+header{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);
+  padding-bottom:18px;margin-bottom:28px;flex-wrap:wrap}
+.idx{font-family:var(--mono);font-size:12px;letter-spacing:.14em;color:var(--accent);
+  border:1px solid var(--accent);border-radius:3px;padding:3px 7px}
+h1{font-family:var(--mono);font-size:20px;font-weight:600;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px;margin-left:auto}
+.led{width:7px;height:7px;border-radius:50%;background:var(--line);display:inline-block;
+  margin-right:7px;vertical-align:middle;transition:background .2s}
+.led.on{background:var(--accent);animation:pulse 1s infinite}
+.led.done{background:var(--ok)} .led.err{background:var(--bad)}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.led.on{animation:none}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:18px}
+label{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+input,textarea,select{width:100%;background:var(--raise);border:1px solid var(--line);
+  color:var(--text);border-radius:5px;padding:11px 13px;font-family:var(--body);font-size:14px;outline:none}
+textarea{font-family:var(--mono);font-size:13px;line-height:1.6;resize:vertical}
+input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin-top:14px;align-items:center}
+button{background:var(--accent);color:#101219;border:0;border-radius:5px;padding:11px 20px;
+  font-family:var(--mono);font-size:13px;font-weight:600;cursor:pointer}
+button:hover{filter:brightness(1.1)} button:disabled{opacity:.4;cursor:not-allowed}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.out{white-space:pre-wrap;font-family:var(--mono);font-size:13px;line-height:1.75;min-height:60px}
+.out:empty::before{content:'Output appears here.';color:var(--muted)}
+.meta{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:14px;
+  padding-top:14px;border-top:1px solid var(--line)}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;background:var(--raise);
+  border:1px solid var(--line);border-radius:3px;padding:2px 7px;margin:0 6px 6px 0;color:var(--muted)}
+.tag.hi{color:var(--accent);border-color:var(--accent)}
+.tag.bad{color:var(--bad);border-color:var(--bad)}
+.file{border:1px dashed var(--line);border-radius:6px;padding:22px;text-align:center;color:var(--muted);
+  font-family:var(--mono);font-size:13px;cursor:pointer}
+.file:hover{border-color:var(--accent);color:var(--text)}
+</style>
+</head><body><div class="wrap">
+<header>
+  <span class="idx">06 / 10</span>
+  <h1>AI Voice Assistant</h1>
+  <span class="sub"><span class="led" id="led"></span><span id="status">idle</span></span>
+</header>
+<div class="panel" style="text-align:center;padding:36px 20px">
+  <button id="mic" style="width:120px;height:120px;border-radius:50%;font-size:12px">HOLD<br>TO TALK</button>
+  <div style="color:var(--muted);font-family:var(--mono);font-size:12px;margin-top:16px" id="hint">
+    Hold the button, speak, let go</div>
+</div>
+<div class="panel"><label>Conversation</label><div class="out" id="log"></div>
+  <div class="row"><button id="clear" class="ghost">Clear memory</button></div></div>
+<audio id="audio" hidden></audio>
+</div>
+<script>
+const led=document.getElementById('led'), status=document.getElementById('status');
+function setState(s,msg){led.className='led'+(s?' '+s:'');status.textContent=msg;}
+const $=id=>document.getElementById(id);
+let mr=null, chunks=[], session='', turns=0;
+
+function add(who,text){
+  const c = who==='You' ? 'var(--muted)' : 'var(--accent)';
+  $('log').innerHTML += `<div style="margin-bottom:10px"><span style="color:${c}">${who}</span>  ${text}</div>`;
+  $('log').scrollTop=$('log').scrollHeight;
+}
+
+async function start(){
+  if(mr) return;
+  let stream;
+  try{ stream=await navigator.mediaDevices.getUserMedia({audio:true}); }
+  catch(e){ setState('err','microphone blocked — check browser permissions'); return; }
+  mr=new MediaRecorder(stream); chunks=[];
+  mr.ondataavailable=e=>chunks.push(e.data);
+  mr.onstop=async()=>{
+    stream.getTracks().forEach(t=>t.stop()); mr=null;
+    $('mic').textContent='THINKING'; setState('on','transcribing…');
+    const fd=new FormData();
+    fd.append('file',new Blob(chunks,{type:'audio/webm'}),'in.webm');
+    fd.append('session',session);
+    try{
+      const r=await fetch('/api/talk',{method:'POST',body:fd});
+      if(!r.ok) throw new Error((await r.json()).detail||'failed');
+      const d=await r.json();
+      session=d.session; turns=d.turns;
+      add('You',d.heard); add('AI',d.reply);
+      $('audio').src='data:audio/mpeg;base64,'+d.audio; $('audio').play();
+      setState('done',turns+' turns in memory');
+    }catch(e){ setState('err',String(e.message||e)); }
+    $('mic').innerHTML='HOLD<br>TO TALK';
+  };
+  mr.start(); $('mic').textContent='LISTENING'; setState('on','recording');
+}
+const stop=()=>{ if(mr && mr.state==='recording') mr.stop(); };
+
+$('mic').onmousedown=start; $('mic').onmouseup=stop; $('mic').onmouseleave=stop;
+$('mic').ontouchstart=e=>{e.preventDefault();start()};
+$('mic').ontouchend=e=>{e.preventDefault();stop()};
+
+$('clear').onclick=async()=>{
+  if(session){ const fd=new FormData(); fd.append('session',session);
+    await fetch('/api/reset',{method:'POST',body:fd}); }
+  session=''; $('log').textContent=''; setState('','memory cleared');
+};
+</script></body></html>
